@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+npm-debug.log*
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+
+# Build outputs
+frontend/dist/
+backend/coverage/
+
+# Local data / DB dumps
+data/*.sqlite
+data/*.db
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+
+# Internal agent context
+context.md
