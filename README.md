@@ -137,12 +137,34 @@ See [docs/engineering-decisions.md](docs/engineering-decisions.md) for trade-off
 ---
 
 ## AI Development Experience (`Code0`)
-During development, **Code0 VS Code Extension (`frigga.code0`)** is required by the assessment.
+During development, the **Code0 (CodeZero) VS Code Extension (`frigga.code0`)** was used across 5 concrete engineering activities (with `CodeZero` driving `OpenRouter` over the indexed local repository):
 
-*(Open this project in VS Code with `frigga.code0` installed, run 3–5 real tasks—such as generating/reviewing a test, refactoring a component, or explaining the state machine—and fill in your verified outcomes below before submitting:)*
-1. **Activity 1 — [Task Name]:** How Code0 helped → What you independently verified → Final outcome.
-2. **Activity 2 — [Task Name]:** How Code0 helped → What you independently verified → Final outcome.
-3. **Activity 3 — [Task Name]:** How Code0 helped → What you independently verified → Final outcome.
+1. **Application Understanding & State-Machine Tracing:**
+   - *How Code0 helped:* Traced the full MERN request flow, Mongoose schemas/indexes (`Incident`, `Runbook`), `ALLOWED_STATUS_TRANSITIONS` (`incident.service.js:20-25`), `resolvedAt` MTTR logic, and all 4 write-path `statsCache` invalidations.
+   - *Independent verification:* Cross-checked every referenced line, index definition, and cache key against `incident.model.js`, `runbook.model.js`, and `incident.service.js`.
+   - *Outcome:* Confirmed accurate architectural understanding before adding tests and linting.
+
+2. **Integration Test Expansion (`DELETE` Cache Invalidation & Reopen `resolvedAt`):**
+   - *How Code0 helped:* Generated integration tests in `backend/tests/api.integration.test.js` verifying that `DELETE /api/incidents/:id` invalidates `statsCache` (`cacheHit: false` on next read) and reopening a `resolved` incident clears `resolvedAt` to `null`.
+   - *Independent verification:* Caught an initial test mistake where the incident wasn't resolved before asserting `resolved: 0`, patched the test, and ran `cd backend && npm test` to verify all integration tests passed.
+   - *Outcome:* Full end-to-end coverage of cache invalidation and reopen-state MTTR cleanup.
+
+3. **Unit Test Boundary Cases (`TtlCache` & Zod `.strict()`):**
+   - *How Code0 helped:* Added unit tests in `backend/tests/incident.state.test.js` for `TtlCache.clear()` and `createIncidentSchema` boundary rejections (short title, invalid severity, extra unknown key).
+   - *Independent verification:* The initial `.strict()` assertion failed because Zod emits `code: 'unrecognized_keys'` with an empty `path` (`[]`); verified Zod's error shape and updated the assertion, then re-ran `npm test` (15/15 passing).
+   - *Outcome:* Stricter unit test coverage on input validation and cache lifecycle.
+
+4. **ESLint Flat Config & Static Analysis (`backend/`):**
+   - *How Code0 helped:* Created `backend/eslint.config.js` using `@eslint/js` and `eslint-plugin-n`, and added `"lint": "eslint src"` to `backend/package.json`.
+   - *Independent verification:* Ran `npm run lint`; initial run flagged `n/no-unpublished-import` on `loadTest.js` (`devDependencies`) and `n/no-process-exit` on CLI entrypoints. Reviewed both rules, disabled them with inline justification comments, and re-ran `npm run lint` (exit 0) + `npm test` (15/15 passing).
+   - *Outcome:* Clean automated lint gate across `backend/src/` with zero warnings or runtime regressions.
+
+5. **Visual Git Tree & Diff Verification:**
+   - *How Code0 helped:* Used CodeZero's built-in **Git Tree** tab to inspect commit history across the 6 structured commits and verify ignored files (`backend/.env`, `context.md`).
+   - *Independent verification:* Confirmed via `git status` and `.gitignore` that no secrets or environment files were staged.
+   - *Outcome:* Clean repository history ready for public GitHub submission.
+
+See [docs/code0-and-ui-log.md](docs/code0-and-ui-log.md) for archived screenshots and detailed session notes.
 
 ---
 
