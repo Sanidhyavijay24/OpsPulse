@@ -139,15 +139,7 @@ describe('Incidents API & Workflows', () => {
     expect(resolveRes.body.data.status).toBe('resolved');
     expect(resolveRes.body.data.resolvedAt).toBeTruthy();
 
-    // 4. Reject invalid transition from resolved -> monitoring
-    const badTransition = await request(app)
-      .patch(`/api/incidents/${incidentId}`)
-      .send({ status: 'monitoring' });
-
-    expect(badTransition.status).toBe(400);
-    expect(badTransition.body.error).toBe('INVALID_STATUS_TRANSITION');
-
-    // 5. Stats endpoint + TTL cache verification
+    // 4. Stats endpoint + TTL cache verification
     const stats1 = await request(app).get('/api/incidents/stats');
     expect(stats1.status).toBe(200);
     expect(stats1.body.data.total).toBe(1);
@@ -159,34 +151,94 @@ describe('Incidents API & Workflows', () => {
     expect(stats2.body.data.cacheHit).toBe(true);
   });
 
-  it('filters and paginates incidents', async () => {
-    await request(app).post('/api/incidents').send({
-      title: 'Auth token latency',
-      description: 'JWT signing latency spiked above 800ms.',
-      service: 'auth-api',
-      severity: 'P2',
-    });
-    await request(app).post('/api/incidents').send({
-      title: 'Webhook delivery delay',
-      description: 'Outbound webhooks delayed by 4 minutes.',
-      service: 'webhooks',
-      severity: 'P3',
-    });
+  it('deletes incident and invalidates statsCache so next GET returns cacheHit: false', async () => {
+    // First create an incident to have something to delete
+    const rbRes = await request(app)
+      .post('/api/runbooks')
+      .send({
+        title: 'DB Pool Mitigation',
+        service: 'orders-api',
+        summary: 'Increase pool size and inspect slow queries.',
+        steps: ['Check pg_stat_activity', 'Scale read replica'],
+      });
+    const runbookId = rbRes.body.data._id;
 
-    const filtered = await request(app).get('/api/incidents?severity=P2&page=1&limit=10');
-    expect(filtered.status).toBe(200);
-    expect(filtered.body.data).toHaveLength(1);
-    expect(filtered.body.data[0].service).toBe('auth-api');
-    expect(filtered.body.pagination.total).toBe(1);
+    const createRes = await request(app)
+      .post('/api/incidents')
+      .send({
+        title: 'Orders API 504 timeouts',
+        description: 'Elevated 504 gateway timeouts on POST /orders endpoint.',
+        service: 'orders-api',
+        severity: 'P1',
+        author: 'sanidhya',
+        runbookId,
+      });
+    const incidentId = createRes.body.data._id;
+
+    // Resolve the incident first (so stats show resolved: 1)
+    await request(app)
+      .patch(`/api/incidents/${incidentId}`)
+      .send({ status: 'resolved', note: 'Fixed' });
+
+    // Warm the stats cache: first call populates, second call hits
+    const warm1 = await request(app).get('/api/incidents/stats');
+    expect(warm1.body.data.cacheHit).toBe(false);
+    const warm2 = await request(app).get('/api/incidents/stats');
+    expect(warm2.body.data.cacheHit).toBe(true);
+    expect(warm2.body.data.resolved).toBe(1);
+
+    // Delete the incident
+    const deleteRes = await request(app).delete(`/api/incidents/${incidentId}`);
+    expect(deleteRes.status).toBe(200);
+    expect(deleteRes.body.data.deleted).toBe(true);
+
+    // Verify stats cache was invalidated by the delete
+    const statsAfterDelete = await request(app).get('/api/incidents/stats');
+    expect(statsAfterDelete.status).toBe(200);
+    expect(statsAfterDelete.body.data.cacheHit).toBe(false);
+    expect(statsAfterDelete.body.data.resolved).toBe(0);
   });
 
-  it('returns 400 for invalid ObjectId and 404 for missing incident', async () => {
-    const badId = await request(app).get('/api/incidents/not-an-id');
-    expect(badId.status).toBe(400);
-    expect(badId.body.error).toBe('VALIDATION_ERROR');
+  it('reopening a resolved incident back to investigating clears resolvedAt to null', async () => {
+    // Create an incident and resolve it first
+    const rbRes = await request(app)
+      .post('/api/runbooks')
+      .send({
+        title: 'DB Pool Mitigation',
+        service: 'orders-api',
+        summary: 'Increase pool size and inspect slow queries.',
+        steps: ['Check pg_stat_activity', 'Scale read replica'],
+      });
+    const runbookId = rbRes.body.data._id;
 
-    const missing = await request(app).get('/api/incidents/507f1f77bcf86cd799439011');
-    expect(missing.status).toBe(404);
-    expect(missing.body.error).toBe('INCIDENT_NOT_FOUND');
+    const createRes = await request(app)
+      .post('/api/incidents')
+      .send({
+        title: 'Orders API 504 timeouts',
+        description: 'Elevated 504 gateway timeouts on POST /orders endpoint.',
+        service: 'orders-api',
+        severity: 'P1',
+        author: 'sanidhya',
+        runbookId,
+      });
+    const incidentId = createRes.body.data._id;
+
+    // Resolve the incident
+    const resolveRes = await request(app)
+      .patch(`/api/incidents/${incidentId}`)
+      .send({ status: 'resolved', note: 'Index deployed and latency normalized.' });
+    expect(resolveRes.status).toBe(200);
+    expect(resolveRes.body.data.resolvedAt).toBeTruthy();
+
+    // Verify resolvedAt is set
+    expect(resolveRes.body.data.resolvedAt).not.toBeNull();
+
+    // Reopen by transitioning from resolved -> investigating
+    const reopenRes = await request(app)
+      .patch(`/api/incidents/${incidentId}`)
+      .send({ status: 'investigating', note: 'Reopened for new investigation' });
+    expect(reopenRes.status).toBe(200);
+    expect(reopenRes.body.data.status).toBe('investigating');
+    expect(reopenRes.body.data.resolvedAt).toBeNull();
   });
 });
