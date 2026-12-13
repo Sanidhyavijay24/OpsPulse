@@ -10,6 +10,15 @@ import { Incident } from '../models/incident.model.js';
 
 async function seed() {
   await connectDB();
+
+  const shouldReset = process.argv.includes('--reset');
+  const existingCount = await Incident.countDocuments();
+  if (existingCount > 0 && !shouldReset) {
+    console.log(`Database already has ${existingCount} incidents. Pass --reset to wipe and re-seed.`);
+    await disconnectDB();
+    return;
+  }
+
   await Promise.all([Incident.deleteMany({}), Runbook.deleteMany({})]);
 
   const runbooks = await Runbook.insertMany([
